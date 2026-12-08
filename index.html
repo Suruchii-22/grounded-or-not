@@ -58,7 +58,7 @@
   const run = byId("run");
   const status = byId("status");
   const results = byId("results");
-  let runtime;
+  let runtimePromise;
 
   async function read(path) {
     const response = await fetch(path);
@@ -73,6 +73,14 @@
     files.forEach((file, index) => python.FS.writeFile(file, sources[index]));
     python.runPython("import json\nfrom checker import check, find_missing_required_facts");
     return python;
+  }
+
+  function getChecker() {
+    runtimePromise ??= loadChecker().catch(error => {
+      runtimePromise = undefined;
+      throw error;
+    });
+    return runtimePromise;
   }
 
   async function loadExample() {
@@ -110,7 +118,7 @@
     const policy = reference.value;
     const response = answer.value;
     try {
-      runtime ??= await loadChecker();
+      const runtime = await getChecker();
       runtime.globals.set("policy_text", policy);
       runtime.globals.set("answer_text", response);
       const output = JSON.parse(runtime.runPython(
@@ -145,5 +153,6 @@
   });
   example.addEventListener("change", loadExample);
   loadExample();
+  getChecker().catch(error => console.error("Could not preload the checker.", error));
 </script>
 </html>
