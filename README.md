@@ -32,18 +32,19 @@ In Python, call `checker.check(reference, answer)` with two strings. The optiona
 | `examples/supported` | Both claims are supported. |
 | `examples/unsupported` | The gift-wrapping claim is unsupported. |
 | `examples/mixed` | The return window is supported, the refund claim is partially supported, and the exchange window is contradicted. The omission check also flags two missing requirements. |
+| `examples/scoped` | An equivalent return window is supported by two sentences, a claim that omits the unopened-item restriction is partially supported, and the claim that all items can be exchanged is contradicted by the clearance exception. |
 
 ## How it works
 
 The checker uses deterministic rules so the same inputs produce reproducible verdicts, each decision has a readable reason, and tests can assert exact outcomes. It makes no network calls or API requests.
 
-The claim extractor splits sentences, bullets, and a small set of compounds, keeping possible shared conditions attached. Reference statements and claims go through the same normalization, including tokenization, article removal, and a small map for policy plurals. The checker ranks candidate reference statements by token overlap, then applies these rules.
+The claim extractor splits sentences, bullets, and a small set of compounds, keeping possible shared conditions attached. Normalization handles common permission phrasing, policy plurals, and equivalent intervals such as “two weeks” and “14 days”. For return, exchange, refund, and replacement permissions, the checker also reads explicit eligible populations and exclusions. It can link “This rule applies only to …” to the preceding permission in the same paragraph and quote both sentences. Token overlap ranks candidates, and the verdict rules determine whether the policy supports the claim.
 
 | Verdict | Rule |
 | --- | --- |
-| `SUPPORTED` | The normalized claim matches the normalized reference statement. |
-| `PARTIALLY_SUPPORTED` | The main statement matches and an added method, means, or accompaniment has no verifying evidence. |
-| `CONTRADICTED` | The same rule has opposite polarity, explicitly disagrees on whether something is required, or contains an incompatible numeric limit. For instance, a 30-day exchange window exceeds a 14-day window. Topic and scope must match for numeric comparison. |
+| `SUPPORTED` | The normalized rule and relevant qualifications match. |
+| `PARTIALLY_SUPPORTED` | The policy supports the main action, but the answer adds an unverified detail or omits an explicit restriction. |
+| `CONTRADICTED` | The policy excludes the claimed population, gives the opposite permission or requirement, or imposes an incompatible numeric limit. Numeric comparisons require the same topic and scope. |
 | `UNSUPPORTED` | The checker found insufficient evidence for the claim. Conflicting matching evidence can also produce this verdict, with a reason that identifies the conflict. |
 
 The omission check scans the entire reference for explicit requirements such as `must` or `required` and looks for their normalized wording in the answer. Use it when the answer is expected to cover the supplied reference's requirements.
@@ -55,13 +56,13 @@ python -m pip install -r requirements.txt
 python -m pytest
 ```
 
-The tests exercise all three examples, the CLI's JSON output, and edge cases involving negation, scope, limits, and optional requirements.
+The tests exercise the examples and the CLI's JSON output. They also check that an exclusion stays with its own policy, that an explicitly excluded item contradicts a claim about all items, and that calendar and business days remain distinct.
 
 ## Known limitations
 
-- Paraphrases, equivalent units, and facts spread across sentences can be missed. Sentence splitting is approximate, especially with abbreviations and line-wrapped prose.
-- The checker can miss contradictions involving exceptions, qualifiers, and mutually exclusive conditions. It keeps scope words and uses conservative rules when a condition might change the meaning.
-- The partial-support rule uses a small set of cue words. It may treat a material condition as added detail. Optional requirements and contradictions expressed through broader paraphrases may also be missed.
+- Unfamiliar paraphrases, compound number words, and more complex time conversions can be missed. Sentence splitting is approximate, especially with abbreviations and line-wrapped prose.
+- Scope rules cover explicit wording and a small set of known opposites. The checker may miss implicit exceptions, cross-paragraph references, or eligibility that depends on multiple conditions.
+- The partial-support rule uses a small set of cue words. It can mistake a material condition for an added detail. The checker also leaves a shorter stated window unsupported because it may be presented as the complete policy.
 - The omission report may include irrelevant requirements if the reference spans multiple topics. It can flag a requirement already covered in different words.
 
-The first change I'd make is to build a hand-labeled set of scoped policies and use it to improve how the checker matches conditions and exceptions.
+With more time, I'd measure verdict precision and recall on hand-labeled examples from policies outside returns and exchanges. That would show which rules generalize and where broader coverage would introduce errors.

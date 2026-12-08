@@ -12,6 +12,7 @@ EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
     ("supported", ["SUPPORTED", "SUPPORTED"]),
     ("unsupported", ["UNSUPPORTED"]),
     ("mixed", ["SUPPORTED", "PARTIALLY_SUPPORTED", "CONTRADICTED"]),
+    ("scoped", ["SUPPORTED", "PARTIALLY_SUPPORTED", "CONTRADICTED"]),
 ])
 def test_examples(folder, expected):
     reference = (EXAMPLES / folder / "reference.txt").read_text(encoding="utf-8")
@@ -37,6 +38,29 @@ def test_examples(folder, expected):
     ("A receipt is required.", "A receipt is optional.", "CONTRADICTED"),
     ("Returns are accepted only if items are unopened.", "Returns are accepted.", "UNSUPPORTED"),
     ("A balance of -5 is permitted.", "A balance of 5 is permitted.", "UNSUPPORTED"),
+    ("Returns are permitted within 14 days.", "Customers may return items within two weeks.", "SUPPORTED"),
+    ("Returns are permitted within twenty-one weeks.", "Returns are permitted within twenty seven days.", "UNSUPPORTED"),
+    ("Returns are permitted within 14 business days.", "Returns are permitted within two weeks.", "UNSUPPORTED"),
+    ("Returns are accepted within 14 days for members.",
+     "Returns are accepted within 30 days for members.", "CONTRADICTED"),
+    ("Refunds are permitted for members.", "Refunds are not allowed for members.", "CONTRADICTED"),
+    ("Opened items aren't eligible for returns.", "Opened items may be returned within two weeks.", "CONTRADICTED"),
+    ("Opened items are not eligible for returns.", "Returns are accepted.", "UNSUPPORTED"),
+    ("Returns are accepted. Opened items are not eligible for returns.", "Returns are accepted.", "PARTIALLY_SUPPORTED"),
+    ("Returns are accepted except for opened items.", "Opened items may be returned.", "CONTRADICTED"),
+    ("Returns are accepted only for unopened items.", "Opened items may be returned.", "CONTRADICTED"),
+    ("Returns are accepted only for gifts.", "Returns are accepted for unopened items.", "UNSUPPORTED"),
+    ("Returns are accepted only if items are unopened.", "Unopened items may be returned.", "UNSUPPORTED"),
+    ("Returns are accepted only if items are unopened.", "Opened items may be returned.", "CONTRADICTED"),
+    ("Returns are accepted only for members.", "All items may be returned.", "UNSUPPORTED"),
+    ("Returns are accepted for opened items. Opened items are not eligible for returns.",
+     "Opened items may be returned.", "UNSUPPORTED"),
+    ("Returns are accepted within 14 days. This rule applies only to unopened items.",
+     "Returns are accepted within 30 days for unopened items.", "CONTRADICTED"),
+    ("Returns are accepted within 14 days.\n\nThis rule applies only to unopened items.",
+     "Returns are accepted within 14 days.", "SUPPORTED"),
+    ("Returns are accepted. Exchanges are accepted. This rule applies only to unopened items.",
+     "Returns are accepted.", "SUPPORTED"),
 ])
 def test_scope_negation_and_limits(reference, answer, expected):
     assert [item["verdict"] for item in check(reference, answer)] == [expected]
@@ -47,6 +71,16 @@ def test_missing_requirements():
     assert find_missing_required_facts(reference, "Items must be unopened.") == [
         "A receipt is required."
     ]
+
+
+def test_scoped_example_quotes_both_sentences_for_the_supported_claim():
+    reference = (
+        "Returns are accepted within 14 days.\n"
+        "This rule applies only to unopened items."
+    )
+    result, = check(reference, "Unopened items may be returned within two weeks.")
+    assert result["verdict"] == "SUPPORTED"
+    assert result["evidence"] == reference
 
 
 def test_extracts_bullets_and_independent_clauses():
