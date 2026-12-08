@@ -36,7 +36,7 @@
       <label>AI answer<textarea id="answer" required></textarea></label>
     </div>
     <div class="actions">
-      <button id="run" type="submit" disabled>Check claims</button>
+      <button id="run" type="submit" disabled>Show example results</button>
       <label for="example">Example</label>
       <select id="example">
         <option value="mixed">Mixed</option>
@@ -49,7 +49,15 @@
   <p id="status" role="status">Loading example…</p>
   <section id="results" aria-label="Results"></section>
 </main>
-<script src="./vendor/pyodide/pyodide.js" defer></script>
+<!-- Regenerate the example data with python build_demo.py. -->
+<script id="example-data" type="application/json">
+{
+  "mixed": {"reference": "Returns are accepted within 30 days.\nRefunds are issued.\nExchanges are accepted within 14 days.\nCustomers must include the original receipt.\nItems must be unopened.\n", "answer": "Returns are accepted within 30 days.\nRefunds are issued via bank transfer.\nExchanges are accepted within 30 days.\n", "claims": [{"claim": "Returns are accepted within 30 days.", "verdict": "SUPPORTED", "evidence": "Returns are accepted within 30 days.", "reason": "The reference states the same rule."}, {"claim": "Refunds are issued via bank transfer.", "verdict": "PARTIALLY_SUPPORTED", "evidence": "Refunds are issued.", "reason": "The reference states the main rule. The added detail has insufficient evidence."}, {"claim": "Exchanges are accepted within 30 days.", "verdict": "CONTRADICTED", "evidence": "Exchanges are accepted within 14 days.", "reason": "The claim exceeds or conflicts with the documented limit for the same rule."}], "missing": ["Customers must include the original receipt.", "Items must be unopened."]},
+  "scoped": {"reference": "Returns are accepted within 14 days. This rule applies only to unopened items.\nExchanges are accepted within 30 days.\nClearance items are not eligible for exchanges.\n", "answer": "Unopened items may be returned within two weeks.\nReturns are accepted within two weeks.\nCustomers can exchange all items within 30 days.\n", "claims": [{"claim": "Unopened items may be returned within two weeks.", "verdict": "SUPPORTED", "evidence": "Returns are accepted within 14 days. This rule applies only to unopened items.", "reason": "The reference states the same rule."}, {"claim": "Returns are accepted within two weeks.", "verdict": "PARTIALLY_SUPPORTED", "evidence": "Returns are accepted within 14 days. This rule applies only to unopened items.", "reason": "The reference allows the main action with a restriction that the claim omits."}, {"claim": "Customers can exchange all items within 30 days.", "verdict": "CONTRADICTED", "evidence": "Clearance items are not eligible for exchanges.", "reason": "The reference explicitly excludes the population named in the claim."}], "missing": []},
+  "supported": {"reference": "Returns are accepted within 30 days.\nItems must be unopened.\n", "answer": "Returns are permitted within 30 days.\nItems must be unopened.\n", "claims": [{"claim": "Returns are permitted within 30 days.", "verdict": "SUPPORTED", "evidence": "Returns are accepted within 30 days.", "reason": "The reference states the same rule."}, {"claim": "Items must be unopened.", "verdict": "SUPPORTED", "evidence": "Items must be unopened.", "reason": "The reference states the same rule."}], "missing": []},
+  "unsupported": {"reference": "Returns are accepted within 30 days.\nExchanges are accepted within 14 days.\n", "answer": "Gift wrapping is free.\n", "claims": [{"claim": "Gift wrapping is free.", "verdict": "UNSUPPORTED", "evidence": null, "reason": "No reference statement verifies the claim under the same conditions."}], "missing": []}
+}
+</script>
 <script type="module">
   const byId = id => document.getElementById(id);
   const form = byId("checker");
@@ -59,6 +67,7 @@
   const run = byId("run");
   const status = byId("status");
   const results = byId("results");
+  const examples = JSON.parse(byId("example-data").textContent);
   let runtimePromise;
 
   async function read(path) {
@@ -70,7 +79,10 @@
   async function loadChecker() {
     const files = ["utils.py", "checker.py"];
     const indexURL = new URL("./vendor/pyodide/", document.baseURI).href;
-    const [python, ...sources] = await Promise.all([window.loadPyodide({ indexURL }), ...files.map(read)]);
+    const [python, ...sources] = await Promise.all([
+      import("./vendor/pyodide/pyodide.js").then(() => window.loadPyodide({ indexURL })),
+      ...files.map(read),
+    ]);
     files.forEach((file, index) => python.FS.writeFile(file, sources[index]));
     python.runPython("import json\nfrom checker import check, find_missing_required_facts");
     return python;
@@ -84,22 +96,28 @@
     return runtimePromise;
   }
 
-  async function loadExample() {
-    const folder = `examples/${example.value}`;
-    run.disabled = true;
-    example.disabled = true;
-    status.textContent = "Loading example…";
+  function loadExample() {
+    const data = examples[example.value];
+    reference.value = data.reference;
+    answer.value = data.answer;
+    run.textContent = "Show example results";
+    status.textContent = "Edit either field to check your own text.";
     results.replaceChildren();
-    try {
-      [reference.value, answer.value] = await Promise.all([
-        read(`${folder}/reference.txt`), read(`${folder}/answer.txt`),
-      ]);
-      status.textContent = "Ready to check.";
-    } catch (error) {
-      status.textContent = error.message;
-    } finally {
-      run.disabled = false;
-      example.disabled = false;
+    run.disabled = false;
+  }
+
+  function unchangedExample() {
+    const data = examples[example.value];
+    return reference.value === data.reference && answer.value === data.answer;
+  }
+
+  function updateInput() {
+    const unchanged = unchangedExample();
+    run.textContent = unchanged ? "Show example results" : "Check claims";
+    status.textContent = "";
+    results.replaceChildren();
+    if (!unchanged && !runtimePromise) {
+      getChecker().catch(error => console.error("Could not preload the checker.", error));
     }
   }
 
@@ -110,11 +128,40 @@
     return element;
   }
 
+  function render(claims, missing) {
+    results.replaceChildren();
+    add(results, "h2", "Claim verdicts");
+    for (const claim of claims) {
+      const card = add(results, "article", "");
+      const label = add(card, "div", claim.verdict.replaceAll("_", " "));
+      label.className = "verdict";
+      label.dataset.verdict = claim.verdict;
+      add(card, "p", claim.claim);
+      add(card, "p", claim.reason);
+      if (claim.evidence) add(card, "p", `Evidence: ${claim.evidence}`);
+    }
+    add(results, "h2", "Missing required facts");
+    if (missing.length) {
+      const list = add(results, "ul", "");
+      missing.forEach(fact => add(list, "li", fact));
+    } else {
+      add(results, "p", "No missing requirements detected.");
+    }
+  }
+
   form.addEventListener("submit", async event => {
     event.preventDefault();
+    if (unchangedExample()) {
+      const data = examples[example.value];
+      render(data.claims, data.missing);
+      status.textContent = "Showing results generated by the Python checker for this example.";
+      return;
+    }
     run.disabled = true;
     example.disabled = true;
-    status.textContent = "Checking claims…";
+    reference.readOnly = true;
+    answer.readOnly = true;
+    status.textContent = "Checking claims. The first custom check loads Python in your browser.";
     results.replaceChildren();
     const policy = reference.value;
     const response = answer.value;
@@ -126,23 +173,7 @@
         "json.dumps([check(policy_text, answer_text), find_missing_required_facts(policy_text, answer_text)])"
       ));
       const [claims, missing] = output;
-      add(results, "h2", "Claim verdicts");
-      for (const claim of claims) {
-        const card = add(results, "article", "");
-        const label = add(card, "div", claim.verdict.replaceAll("_", " "));
-        label.className = "verdict";
-        label.dataset.verdict = claim.verdict;
-        add(card, "p", claim.claim);
-        add(card, "p", claim.reason);
-        if (claim.evidence) add(card, "p", `Evidence: ${claim.evidence}`);
-      }
-      add(results, "h2", "Missing required facts");
-      if (missing.length) {
-        const list = add(results, "ul", "");
-        missing.forEach(fact => add(list, "li", fact));
-      } else {
-        add(results, "p", "No missing requirements detected.");
-      }
+      render(claims, missing);
       status.textContent = `${claims.length} ${claims.length === 1 ? "claim" : "claims"} checked.`;
     } catch (error) {
       console.error(error);
@@ -150,10 +181,13 @@
     } finally {
       run.disabled = false;
       example.disabled = false;
+      reference.readOnly = false;
+      answer.readOnly = false;
     }
   });
   example.addEventListener("change", loadExample);
+  reference.addEventListener("input", updateInput);
+  answer.addEventListener("input", updateInput);
   loadExample();
-  getChecker().catch(error => console.error("Could not preload the checker.", error));
 </script>
 </html>
