@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grounded or Not</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f4f4ed; color: #1b2b23; font: 1rem/1.5 system-ui, sans-serif; }
+  main { max-width: 68rem; margin: auto; padding: 3rem 1.25rem; }
+  h1 { font: 700 clamp(2.8rem, 7vw, 5rem)/1 Georgia, serif; margin: 0 0 1rem; }
+  h2 { font-size: 1.25rem; margin: 2rem 0 .75rem; }
+  a { color: #245743; }
+  .inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin: 1.5rem 0 1rem; }
+  label, select { font-weight: 600; }
+  textarea, select { background: #fff; color: inherit; border: 1px solid #9da9a0; border-radius: .45rem; }
+  textarea { display: block; width: 100%; min-height: 15rem; margin-top: .4rem; padding: .85rem; resize: vertical; font: inherit; }
+  select, button { padding: .55rem .85rem; font: inherit; }
+  button { color: #fff; background: #214b3a; border: 1px solid #214b3a; border-radius: .45rem; cursor: pointer; font-weight: 650; }
+  button:disabled { opacity: .65; cursor: wait; }
+  .actions { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
+  article { background: white; border: 1px solid #c7d0c7; padding: 1rem; border-radius: .45rem; margin-bottom: .75rem; }
+  article p { margin: .45rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .verdict { font-size: .8rem; font-weight: 750; letter-spacing: .03em; }
+  [data-verdict="SUPPORTED"] { color: #206244; }
+  [data-verdict="PARTIALLY_SUPPORTED"] { color: #795812; }
+  [data-verdict="CONTRADICTED"] { color: #a02e2d; }
+  @media (max-width: 42rem) { .inputs { grid-template-columns: 1fr; } }
+</style>
+<main>
+  <h1>Grounded or Not</h1>
+  <p>Check which claims in a support answer are backed by the reference policy.</p>
+  <a href="https://github.com/Suruchii-22/grounded-or-not">View source on GitHub</a>
+  <form id="checker">
+    <div class="inputs">
+      <label>Reference policy<textarea id="reference" required></textarea></label>
+      <label>AI answer<textarea id="answer" required></textarea></label>
+    </div>
+    <div class="actions">
+      <button id="run" type="submit" disabled>Check claims</button>
+      <label for="example">Example</label>
+      <select id="example">
+        <option value="mixed">Mixed</option>
+        <option value="supported">Supported</option>
+        <option value="unsupported">Unsupported</option>
+      </select>
+    </div>
+  </form>
+  <p id="status" role="status">Loading example…</p>
+  <section id="results" aria-label="Results"></section>
+</main>
+<script src="https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.js" defer></script>
+<script type="module">
+  const byId = id => document.getElementById(id);
+  const form = byId("checker");
+  const reference = byId("reference");
+  const answer = byId("answer");
+  const example = byId("example");
+  const run = byId("run");
+  const status = byId("status");
+  const results = byId("results");
+  let runtime;
+
+  async function read(path) {
+    const response = await fetch(path);
+    if (!response.ok) throw new Error(`Could not load ${path}`);
+    return response.text();
+  }
+
+  async function loadChecker() {
+    const files = ["utils.py", "checker.py"];
+    const [python, ...sources] = await Promise.all([window.loadPyodide(), ...files.map(read)]);
+    files.forEach((file, index) => python.FS.writeFile(file, sources[index]));
+    python.runPython("import json\nfrom checker import check, find_missing_required_facts");
+    return python;
+  }
+
+  async function loadExample() {
+    const folder = `examples/${example.value}`;
+    run.disabled = true;
+    example.disabled = true;
+    status.textContent = "Loading example…";
+    results.replaceChildren();
+    try {
+      [reference.value, answer.value] = await Promise.all([
+        read(`${folder}/reference.txt`), read(`${folder}/answer.txt`),
+      ]);
+      status.textContent = "Ready to check.";
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      run.disabled = false;
+      example.disabled = false;
+    }
+  }
+
+  function add(parent, tag, content) {
+    const element = document.createElement(tag);
+    element.textContent = content;
+    parent.append(element);
+    return element;
+  }
+
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    run.disabled = true;
+    example.disabled = true;
+    status.textContent = "Checking claims…";
+    results.replaceChildren();
+    const policy = reference.value;
+    const response = answer.value;
+    try {
+      runtime ??= await loadChecker();
+      runtime.globals.set("policy_text", policy);
+      runtime.globals.set("answer_text", response);
+      const output = JSON.parse(runtime.runPython(
+        "json.dumps([check(policy_text, answer_text), find_missing_required_facts(policy_text, answer_text)])"
+      ));
+      const [claims, missing] = output;
+      add(results, "h2", "Claim verdicts");
+      for (const claim of claims) {
+        const card = add(results, "article", "");
+        const label = add(card, "div", claim.verdict.replaceAll("_", " "));
+        label.className = "verdict";
+        label.dataset.verdict = claim.verdict;
+        add(card, "p", claim.claim);
+        add(card, "p", claim.reason);
+        if (claim.evidence) add(card, "p", `Evidence: ${claim.evidence}`);
+      }
+      add(results, "h2", "Missing required facts");
+      if (missing.length) {
+        const list = add(results, "ul", "");
+        missing.forEach(fact => add(list, "li", fact));
+      } else {
+        add(results, "p", "No missing requirements detected.");
+      }
+      status.textContent = `${claims.length} ${claims.length === 1 ? "claim" : "claims"} checked.`;
+    } catch (error) {
+      console.error(error);
+      status.textContent = "Could not run the checker. Refresh the page and try again.";
+    } finally {
+      run.disabled = false;
+      example.disabled = false;
+    }
+  });
+  example.addEventListener("change", loadExample);
+  loadExample();
+</script>
+</html>

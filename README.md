@@ -2,6 +2,8 @@
 
 Grounded or Not checks an AI-generated support answer against a plain-text policy. It returns one verdict per extracted claim with a reason and, where available, an excerpt from the policy.
 
+[Open the live demo](https://suruchii-22.github.io/grounded-or-not/) to try the same Python checker in the browser. The reference and answer are processed in the browser.
+
 ## Run it
 
 Use Python 3.10 or newer. The CLI uses only the Python standard library. From the repository root, run the mixed example with one command.
